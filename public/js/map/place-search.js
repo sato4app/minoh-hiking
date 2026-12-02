@@ -51,7 +51,8 @@ const SEARCH_DELAY_MS = 150;
 const ARROW_PANE = 'explorePane';
 const ARROW_PANE_Z = 450;
 // 矢じり(SVG の marker)の大きさと、場所まで見えているときに矢じりの先を置く手前の距離(px。
-// 場所の印に隠れないように)。id は場所まで見えているとき・画面の端で切れたときの 2 種類
+// 場所の印に隠れないように。線も矢じりの中ほどで止め、矢じりの先から場所までは描かない)。
+// id は場所まで見えているとき・画面の端で切れたときの 2 種類
 const ARROW_HEAD_LEN = 20;
 const ARROW_HEAD_GAP = 18;
 const ARROW_HEAD_ID = 'exploreArrowHead';
@@ -807,7 +808,8 @@ function refreshForLocation() {
 // 白い縁取りの線の上に色の線を重ね、色の線の終わりに矢じり(SVG の marker-end)を付ける。
 // 線は画面の範囲で切り取って描く(専用のレンダラの padding を 0 にする)ので、場所が画面の外に
 // あるときは、線の終わり=画面の端に矢じりが出て、その方向を示す(矢じりの先を画面の端に合わせる)。
-// 場所まで見えているときは、矢じりの先を線の終わりより ARROW_HEAD_GAP 手前に置く。
+// 場所まで見えているときは、矢じりの先を線の終わりより ARROW_HEAD_GAP 手前に置き、線は矢じりの中ほどで
+// 止める(線の終わりは場所のままにして、その手前までだけを描く。→ syncArrowHead)。
 // 場所が画面の外のときは、線を点線にする(→ syncArrowHead)。表示してから EXPLORE_ARROW_THIN_SEC 秒、
 // 地図の操作が無ければ線を細くする(→ wakeArrow)。
 // 色は CSS(style.css の --explore-arrow-*)で決める。線は className を付けて CSS の stroke で、
@@ -848,6 +850,7 @@ function drawArrow(from, to) {
       thin: false,        // 線を細くしているか(→ wakeArrow)
       dashed: false,      // 点線にしているか(場所が画面の外。→ syncArrowHead)
       dashOffset: 0,      // 点線の始まりのずらし(点が矢じりの下で終わるようにそろえる)
+      drawLength: 0,      // 実線のとき、線の始まりから描く長さ(px。矢じりの中ほどまで。0 は全部描く。→ syncArrowHead)
       styleKey: '',       // 今の線の太さ・点線(同じなら描き直さない。→ updateArrowStyle)
       wokeAt: 0,          // 太くした時刻[ms]
       thinTimer: null
@@ -867,7 +870,9 @@ function drawArrow(from, to) {
 // 画面に見えている線が矢じりより長いときだけ、矢じりを付ける。
 // 線が画面に入っていないとき(Leaflet は "M0 0" にする)に矢じりだけが画面の左上に出たり、
 // 場所のすぐ近くで矢じりが逆向きに出たりしないようにする。
-// 場所が画面の外(線が画面の端で切れている)なら、線を点線にする
+// 場所が画面の外(線が画面の端で切れている)なら、線を点線にする。
+// 場所まで見えていて矢じりを付けたときは、線を矢じりの中ほどで止める(矢じりは線の終わりより手前に
+// 置くので、線をそのまま描くと、矢じりの先から場所まで線がはみ出して見える)
 function syncArrowHead() {
   const arrow = ex?.arrow;
   const path = arrow?.line.getElement();
@@ -878,11 +883,17 @@ function syncArrowHead() {
   const end = ex.map.latLngToLayerPoint(arrow.to);
   const clipped = n.length >= 4 && Math.hypot(end.x - n[n.length - 2], end.y - n[n.length - 1]) > 1.5;
   const need = clipped ? ARROW_HEAD_LEN + 4 : ARROW_HEAD_LEN + ARROW_HEAD_GAP + 4;
-  if (len > need) path.setAttribute('marker-end', `url(#${clipped ? ARROW_HEAD_EDGE_ID : ARROW_HEAD_ID})`);
+  const hasHead = len > need;
+  if (hasHead) path.setAttribute('marker-end', `url(#${clipped ? ARROW_HEAD_EDGE_ID : ARROW_HEAD_ID})`);
   else path.removeAttribute('marker-end');
   // 点線は線の始まりから並ぶので、線の終わり(矢じりの下)がちょうど点の終わりになるようにずらす
   arrow.dashed = clipped;
   arrow.dashOffset = clipped ? Math.round(mod(ARROW_DASH - len, ARROW_DASH + ARROW_GAP) * 10) / 10 : 0;
+  // 実線で矢じりがあるときに描く長さ。矢じりの中ほど(先から ARROW_HEAD_LEN / 2)で止めると、
+  // 線の丸い端(縁取りの太さの半分)も矢じりの中に収まる
+  arrow.drawLength = !clipped && hasHead
+    ? Math.round((len - ARROW_HEAD_GAP - ARROW_HEAD_LEN / 2) * 10) / 10
+    : 0;
   updateArrowStyle(arrow);
 }
 
@@ -890,10 +901,14 @@ function mod(a, b) {
   return ((a % b) + b) % b;
 }
 
-// 線の太さ(細くしているか)と点線(場所が画面の外か)を線に反映する。変わったときだけ描き直す
+// 線の太さ(細くしているか)と点線(場所が画面の外か)・描く長さ(場所まで見えているとき)を線に反映する。
+// 変わったときだけ描き直す。描く長さは、その長さの 1 本の破線にして残りを描かない
+// (すき間を、描かない部分(ARROW_HEAD_GAP + ARROW_HEAD_LEN / 2)より長くとり、線の中で繰り返さないようにする)
 function updateArrowStyle(arrow) {
   const weight = arrow.thin ? ARROW_THIN_WEIGHT : ARROW_WEIGHT;
-  const dashArray = arrow.dashed ? `${ARROW_DASH} ${ARROW_GAP}` : null;
+  let dashArray = null;
+  if (arrow.dashed) dashArray = `${ARROW_DASH} ${ARROW_GAP}`;
+  else if (arrow.drawLength > 0) dashArray = `${arrow.drawLength} ${ARROW_HEAD_GAP + ARROW_HEAD_LEN}`;
   const dashOffset = arrow.dashed && arrow.dashOffset ? String(arrow.dashOffset) : null;
   const key = `${weight.line}|${dashArray}|${dashOffset}`;
   if (key === arrow.styleKey) return;
