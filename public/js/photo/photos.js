@@ -26,6 +26,7 @@ let photos = [];
 let onPhotoClick = null;    // 印が押されたとき(写真の表示を開く)
 let onPhotosChanged = null; // 枚数・出力済みかどうかが変わったとき(パネルの表示を更新する)
 const removedListeners = new Set();   // 写真が消えたときの受け手(addPhotosRemovedListener)
+const addedListeners = new Set();     // 写真が増えたときの受け手(addPhotosAddedListener)
 
 export function setPhotoHandlers({ onClick, onChanged } = {}) {
   onPhotoClick = onClick || null;
@@ -33,22 +34,39 @@ export function setPhotoHandlers({ onClick, onChanged } = {}) {
 }
 
 // 写真が消えたとき(1枚の削除・クリア)に知らせる。受け手は何個でも登録できる。登録を外す関数を返す。
-// 受け手 fn(ids) の ids は消えた写真の id の配列。写真の一覧から外した後に呼ぶ(getPhoto(id) は null を返す)。
-// 場所を検索(map/place-search.js)が、検索結果に載せた写真が消えたことを知るのに使う
+// 受け手 fn(ids, removed) の ids は消えた写真の id の配列、removed は消えた写真の写し
+// ({ id, name, timeMs, lat, lng } の配列。消す直前の名前)。写真の一覧から外した後に呼ぶ(getPhoto(id) は null を返す)。
+// 場所を検索(map/place-search.js)が、検索結果から外し、選んだ場所の履歴に消す前の名前を残すのに使う
 export function addPhotosRemovedListener(fn) {
   removedListeners.add(fn);
   return () => removedListeners.delete(fn);
 }
 
-function emitPhotosRemoved(ids) {
-  if (ids.length === 0) return;
-  for (const fn of [...removedListeners]) {
+// 写真が増えたとき(撮影・KMZ の読み込み)に知らせる。受け手 fn() は、一覧と地図に加えた後に呼ぶ。
+// 場所を検索が、選んだ場所の履歴の写真があるかを調べ直すのに使う(KMZ で同じ写真を読み込み直したとき)
+export function addPhotosAddedListener(fn) {
+  addedListeners.add(fn);
+  return () => addedListeners.delete(fn);
+}
+
+function emitToListeners(listeners, args, what) {
+  for (const fn of [...listeners]) {
     try {
-      fn(ids);
+      fn(...args);
     } catch (err) {
-      console.error('[photos] 写真が消えたときの受け手の処理で問題が発生しました:', err);
+      console.error(`[photos] 写真が${what}ときの受け手の処理で問題が発生しました:`, err);
     }
   }
+}
+
+function emitPhotosRemoved(removedPhotos) {
+  if (removedPhotos.length === 0) return;
+  const removed = removedPhotos.map(({ id, name, timeMs, lat, lng }) => ({ id, name, timeMs, lat, lng }));
+  emitToListeners(removedListeners, [removed.map((p) => p.id), removed], '消えた');
+}
+
+function emitPhotosAdded() {
+  emitToListeners(addedListeners, [], '増えた');
 }
 
 export function getPhotos() {
@@ -154,6 +172,7 @@ export async function addPhoto(fields) {
   const photo = await addPhotoInternal(fields);
   setUnexported(true);
   onPhotosChanged?.();
+  emitPhotosAdded();
   // 写真は端末の中にしか無いため、空き容量が少ないときに消されないよう永続化を依頼する
   requestPersistentStorage({ hasPhotos: true });
   return photo;
@@ -184,13 +203,13 @@ export async function deletePhoto(id) {
   releaseThumb(id);
   if (photos.length === 0) setUnexported(false);
   onPhotosChanged?.();
-  emitPhotosRemoved([id]);
+  emitPhotosRemoved([photo]);
   await deletePhotoRecord(id);
 }
 
 // 全写真を消す(写真の「クリア」と、クリアを選んだ撮影・読み込みから photo-ui.js が呼ぶ)
 export async function clearPhotos() {
-  const ids = photos.map((p) => p.id);
+  const removed = photos;
   for (const photo of photos) {
     removeMarker(photo);
     releaseThumb(photo.id);
@@ -198,7 +217,7 @@ export async function clearPhotos() {
   photos = [];
   setUnexported(false);
   onPhotosChanged?.();
-  emitPhotosRemoved(ids);
+  emitPhotosRemoved(removed);
   try { await clearPhotoRecords(); } catch { /* 保存を消せなくても表示は消す */ }
 }
 
@@ -291,6 +310,7 @@ export async function importPhotos(items, defaultName) {
     }
   } finally {
     onPhotosChanged?.();
+    if (added > 0) emitPhotosAdded();
   }
   if (added > 0) requestPersistentStorage({ hasPhotos: true });
   return { added, skipped: items.length - targets.length };

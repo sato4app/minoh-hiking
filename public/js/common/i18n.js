@@ -372,9 +372,12 @@ const DICT = {
   'explore.kindRoute': { ja: 'ルート', en: 'Route' },
   'explore.kindSpot': { ja: 'スポット', en: 'Spot' },
   'explore.kindPhoto': { ja: '写真', en: 'Photo' },
+  // 過去に選んだ場所のうち、写真が消えたもの(位置と名前は選んだときのもので出す)。
+  // 括弧は半角(全角だと、枠の幅 14rem で「南西 12.3km · 」の後ろに収まらず「…」で切れる)
+  'explore.kindPhotoDeleted': { ja: '写真(削除済み)', en: 'Photo (deleted)' },
   // 一覧の各行の方角と距離(約 0m のときは距離だけ)
   'explore.rowInfo': { ja: '{direction} {distance}', en: '{direction} {distance}' },
-  // 枠を狭めた状態の、選んだ場所(押すと枠を広げる)の読み上げ。{label} は「③ E-06 名称」の形
+  // 枠を狭めた状態の、選んだ場所(押すと枠を広げる)の読み上げ。{label} は「E-06 名称」の形
   // (キーの名前は、たたんだ一覧を「バー」と呼んでいた 2026.102 までの名残)
   'explore.barAria': {
     ja: '{label}へ案内中。押すと枠を広げて検索結果の一覧を開きます',
@@ -407,7 +410,7 @@ const DICT = {
   'explore.dirSW': { ja: '南西', en: 'SW' },
   'explore.dirW': { ja: '西', en: 'W' },
   'explore.dirNW': { ja: '北西', en: 'NW' },
-  // 撮影地点まで約 30m 以内に入った(案内1回につき1度だけ)。{label} は「③ 写真3」の形
+  // 撮影地点まで約 30m 以内に入った(案内1回につき1度だけ)。{label} は場所の名前(「E-06 名称」「写真3」の形)
   'explore.arrived': { ja: '近くに着きました（{label}）', en: 'You are near {label}' },
 
   // ----- 位置情報 -----

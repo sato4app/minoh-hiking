@@ -1,6 +1,6 @@
 // 場所を検索(地図の上の場所を名称で探し、現在地から案内する)。仕様は docs/funcspec-202612.md の 4.12。
 // 入力した文字で、緊急ポイント(ID・名称)・ルート(名称)・スポット(名称)・写真(名前)を探し、
-// 現在地から近い順に一覧で出す(各行に番号・方角・距離・種類。写真は縮小画像も)。
+// 現在地から近い順に一覧で出す(各行に名前・方角・距離・種類。写真は縮小画像も)。
 // 結果を押すと、その場所まで、現在地からの矢印と方角・距離で案内する
 // (ウインドウの枠を狭め、見出しの下に選んだ場所と方角・距離を出す。約 30m 以内に入ったら「近くに着きました」と知らせる)。
 // ウインドウの見出しには、枠を広げる(V)・狭める(^)ボタンと、閉じるボタン(×。現在地からの矢印も消す)を置く。
@@ -11,8 +11,8 @@
 // 出ていれば、その位置を使う。現在地が分からないときは 1 回だけ取り直しを頼み(requestLocationFix)、
 // EXPLORE_LOCATE_TIMEOUT_SEC 秒で届かなければ待つのをやめて、取得できなかったと出す。
 // 端末に保存するのは、選んだ場所の履歴(新しい順に 20 件まで。結果の下に、ふだんは 5 件、
-// 「もっと表示」で全部出す)だけ。入力した文字・案内の相手は
-// 覚えない。地図データ・写真は変えない。
+// 「もっと表示」で全部出す)だけ。写真の履歴は、写真が消えても位置と名前で出し続ける(→ 写真の履歴)。
+// 入力した文字・案内の相手は覚えない。地図データ・写真は変えない。
 // id・class・i18n のキー・export する関数の名前は、2026.99 からの呼び名 explore を使う
 // (2026.99 は写真の一覧として photo/photo-explore.js に置いた。2026.100 で検索に改め、ここへ移した)。
 import * as L from 'leaflet';
@@ -26,27 +26,25 @@ import {
   isCurrentMarkerVisible, isLocationUnavailable
 } from './geolocation.js';
 import { closeLayerPanel } from './layer-panel.js';
-import { getPhotos, getPhoto, getPhotoThumbUrl, addPhotosRemovedListener } from '../photo/photos.js';
+import {
+  getPhotos, getPhoto, getPhotoThumbUrl, addPhotosRemovedListener, addPhotosAddedListener
+} from '../photo/photos.js';
 import { EXPLORE_HISTORY_KEY, EXPLORE_LOCATE_TIMEOUT_SEC, EXPLORE_ARROW_THIN_SEC } from '../common/config.js';
 import { t, pickLang } from '../common/i18n.js';
 import { showToast } from '../common/messages.js';
 import { readLocalJSON, writeLocalJSON } from '../common/storage.js';
 import { on } from '../common/ui.js';
-import { bearingDegrees, circledNumber } from '../common/utils.js';
+import { bearingDegrees } from '../common/utils.js';
 
 // 近くに着いたと知らせる距離(m)。GPS の誤差(数 m〜十数 m)があるため目安
 const ARRIVE_METERS = 30;
-// 一覧に出す結果の上限(近い順。番号は ①〜⑳)。それより多いときは、一覧の最後に残りの件数を出す
+// 一覧に出す結果の上限(近い順)。それより多いときは、一覧の最後に残りの件数を出す
 const MAX_RESULTS = 20;
 // 選んだ場所の履歴(結果の下に出す)の上限。端末に保存する(EXPLORE_HISTORY_KEY)
 const HISTORY_MAX = 20;
 // 履歴のうち、ふだん出す件数(新しい順の先頭から)。それより多いときは、履歴の下の
 // 「もっと表示」(V)で全部出し、「少なく表示」(^)でこの件数に戻す
 const HISTORY_SHOWN = 5;
-// 履歴の行の、番号の代わりに出す時計の印(固定の SVG)
-const HISTORY_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">' +
-  '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/>' +
-  '<path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
 // 入力が止まってから探すまでの待ち(ms)。打つたびに一覧を作り直さないように
 const SEARCH_DELAY_MS = 150;
 // 矢印の線の重なり順(地図の線(overlayPane 400)より上、マーカー(markerPane 600)より下)
@@ -93,7 +91,7 @@ const el = {
   // 履歴の下の「もっと表示」・「少なく表示」(履歴が HISTORY_SHOWN 件より多いときだけ出す)
   historyMore: document.getElementById('btnExploreHistoryMore'),
   historyMoreLabel: document.getElementById('exploreHistoryMoreLabel'),
-  // 枠を狭めた状態の中身: 選んだ場所(番号と名前・方角と距離)。押すと枠を広げる
+  // 枠を狭めた状態の中身: 選んだ場所(名前・方角と距離)。押すと枠を広げる
   current: document.getElementById('exploreCurrent'),
   currentName: document.getElementById('exploreCurrentName'),
   infoText: document.getElementById('exploreInfoText')
@@ -146,9 +144,11 @@ export function bindExploreEvents({ showMapView }) {
     runSearch();
     el.input.blur();
   });
-  // 現在地と写真の増減は、開いている間だけ使う(閉じているときは受け手の中で何もしない)
+  // 現在地と写真の増減は、開いている間だけ使う(閉じているときは受け手の中で何もしない。
+  // ただし写真が消えたときは、閉じていても履歴に消す前の名前を残す)
   addLocationListener(onLocationEvent);
   addPhotosRemovedListener(onPhotosRemoved);
+  addPhotosAddedListener(onPhotosAdded);
   // 地図に触れた・ホイールを回したら、細くした矢印を太く戻す(矢印が無ければ何もしない)
   addMapInteractionStartListener(wakeArrow);
 }
@@ -299,19 +299,25 @@ function findPlaces(query) {
   });
   for (const photo of getPhotos()) {
     if (!hit(photo.name)) continue;
-    found.push(makeItem({ kind: 'photo', name: photo.name, latlngs: [[photo.lat, photo.lng]], photoId: photo.id }, `photo:${photo.id}`));
+    found.push(makeItem({
+      kind: 'photo', name: photo.name, latlngs: [[photo.lat, photo.lng]], photoId: photo.id, timeMs: photo.timeMs ?? null
+    }, `photo:${photo.id}`));
   }
   return found;
 }
 
-// 一覧の 1 件(結果・履歴で共通)。src は { kind, id, name, englishName, latlngs, photoId }(履歴に保存する形)。
-// key は一覧の行の data-key、place はどの場所か(履歴の重なりを除く・案内中の行に印を付けるのに使う)
+// 一覧の 1 件(結果・履歴で共通)。src は { kind, id, name, englishName, latlngs, photoId, timeMs }(履歴に保存する形。
+// timeMs は写真の撮影日時)。key は一覧の行の data-key、place はどの場所か(履歴の重なりを除く・案内中の行に
+// 印を付けるのに使う)。写真は、今ある写真(photoId。縮小画像に使う)と、消えたか(deleted)も持つ(→ resolvePhoto)
 function makeItem(src, key) {
   const place = placeKey(src);
-  return {
-    key: key ?? `h:${place}`, place, kind: src.kind, label: placeLabel(src), latlngs: src.latlngs,
-    photoId: src.photoId || null, src: { ...src, key: place }
+  const item = {
+    key: key ?? `h:${place}`, place, kind: src.kind, label: '', latlngs: src.latlngs,
+    photoId: null, deleted: false, src: { ...src, key: place }
   };
+  if (src.kind === 'photo') resolvePhoto(item);
+  else item.label = placeLabel(src);
+  return item;
 }
 
 // 場所を見分ける文字列。写真は写真の id、ほかは種類・ID(緊急ポイント)か名称・最初の点の位置
@@ -322,17 +328,72 @@ function placeKey(src) {
   return `${src.kind}:${src.id || src.name || src.englishName || ''}@${lat.toFixed(5)},${lng.toFixed(5)}`;
 }
 
-// 一覧に出す名前: 表示言語の名称(英語表示では英語名、無ければ名称)。緊急ポイントは ID を前に付ける。
-// 写真は今の名前(名前を変えていれば合わせる)
+// 一覧に出す名前(写真のほか): 表示言語の名称(英語表示では英語名、無ければ名称)。緊急ポイントは ID を前に付ける
 function placeLabel(src) {
-  if (src.kind === 'photo') return (getPhoto(src.photoId)?.name ?? src.name) || '';
   const name = pickLang({ ja: src.name || null, en: src.englishName || null }) || src.name || src.englishName || '';
   return src.kind === 'point' && src.id ? `${src.id} ${name}`.trim() : name;
 }
 
+// ===== 写真の履歴 =====
+// 写真の履歴は、写真が消えても(1 枚の削除・クリア)残し、選んだときの位置と名前で出して、種類を
+// 「写真(削除済み)」にする(案内もできる)。写真があるかは、履歴を出すたびに調べる(→ resolvePhoto)。
+// 消したときに印を付けずに済み、KMZ で同じ写真を読み込み直せば、また写真のある履歴として出る。
+// 同じ写真とみなすのは、同じ id か、撮影地点(KMZ に書き出す小数 6 桁で比べる)と撮影日時が同じ写真
+// (KMZ から読み込み直した写真は id が変わるため。地点が少しでも違えば別の写真とする。同じ地点で続けて
+// 撮った写真は撮影日時で見分ける)。撮影日時を持たない履歴(2026-12-02 より前に保存したもの)は地点だけで比べる
+
+// 撮影地点を比べる形(KMZ の coordinates と同じ小数 6 桁。約 0.1m)
+function photoSpot(lat, lng) {
+  return `${lat.toFixed(6)},${lng.toFixed(6)}`;
+}
+
+// 履歴の写真 src が、写真 photo({ id, lat, lng, timeMs })と同じ写真か
+function isSamePhoto(src, photo) {
+  if (src.photoId && src.photoId === photo.id) return true;
+  const [lat, lng] = src.latlngs[0];
+  if (photoSpot(lat, lng) !== photoSpot(photo.lat, photo.lng)) return false;
+  return src.timeMs === undefined || (src.timeMs ?? null) === (photo.timeMs ?? null);
+}
+
+// 履歴の写真 src に当たる、今ある写真(無ければ null)
+function findCurrentPhoto(src) {
+  return getPhoto(src.photoId) || getPhotos().find((p) => isSamePhoto(src, p)) || null;
+}
+
+// 写真の 1 件を、今ある写真に合わせる。あれば今の名前と縮小画像、無ければ選んだときの名前
+// (消えたときに、消す前の名前に書き換えている。→ keepRemovedPhotoNames)で出し、削除済みとする
+function resolvePhoto(item) {
+  const photo = findCurrentPhoto(item.src);
+  item.photoId = photo?.id ?? null;
+  item.deleted = !photo;
+  item.label = (photo ? photo.name : item.src.name) || '';
+}
+
+// 消えた写真に当たる履歴の名前を、消す前の名前にする(選んだ後に写真の名前を変えていても、
+// 削除済みの履歴は最後の名前で出す)。撮影日時を持たない履歴には、撮影日時も書き写す
+function keepRemovedPhotoNames(removed) {
+  if (removed.length === 0) return;
+  let changed = false;
+  const records = readHistory().map((r) => {
+    if (r.kind !== 'photo') return r;
+    const photo = removed.find((p) => isSamePhoto(r, p));
+    if (!photo) return r;
+    const timeMs = photo.timeMs ?? null;
+    if (r.name === photo.name && r.timeMs === timeMs) return r;
+    changed = true;
+    return { ...r, name: photo.name, timeMs };
+  });
+  if (!changed) return;
+  writeHistory(records);
+  if (ex) {
+    ex.history = loadHistoryItems();
+    for (const h of ex.history) measure(h);
+  }
+}
+
 // ===== 選んだ場所の履歴 =====
 // 結果を選んだときに、その場所の写しを新しい順に HISTORY_MAX 件まで端末に保存する(同じ場所は先頭へ移す)。
-// 保存できない環境では、アプリを開いている間だけ覚える。写真が消えたら、その写真の履歴も消す
+// 保存できない環境では、アプリを開いている間だけ覚える。写真が消えても、その写真の履歴は残す(→ 写真の履歴)
 let historyRecords = null;
 
 function readHistory() {
@@ -353,21 +414,25 @@ function isValidRecord(r) {
     r.latlngs.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
 }
 
-// 一覧に出す履歴(消えた写真の履歴は出さない)
+// 一覧に出す履歴(消えた写真の履歴も出す)
 function loadHistoryItems() {
-  return readHistory()
-    .filter((r) => r.kind !== 'photo' || getPhoto(r.photoId))
-    .map((r) => makeItem(r));
+  return readHistory().map((r) => makeItem(r));
 }
 
+// 選んだ場所を履歴の先頭に入れる。同じ場所の履歴は除く(写真は、KMZ から読み込み直して id が
+// 変わった同じ写真の履歴も除く。→ isSamePhoto)
 function rememberChoice(item) {
   const record = { ...item.src };
-  writeHistory([record, ...readHistory().filter((r) => r.key !== record.key)].slice(0, HISTORY_MAX));
+  const same = record.kind === 'photo'
+    ? { id: record.photoId, lat: record.latlngs[0][0], lng: record.latlngs[0][1], timeMs: record.timeMs }
+    : null;
+  const isDuplicate = (r) => r.key === record.key || (!!same && r.kind === 'photo' && isSamePhoto(r, same));
+  writeHistory([record, ...readHistory().filter((r) => !isDuplicate(r))].slice(0, HISTORY_MAX));
   ex.history = loadHistoryItems();
   for (const h of ex.history) measure(h);
 }
 
-// 当たった場所を、現在地が分かっていれば近い順に並べ、先頭 MAX_RESULTS 件に番号を付けて一覧に出す分にする。
+// 当たった場所を、現在地が分かっていれば近い順に並べ、先頭 MAX_RESULTS 件を一覧に出す分にする。
 // 現在地が分からないときは見つけた順のまま(初めて現在地が分かったときに並べ直す。→ onLocationEvent)
 function orderResults() {
   for (const item of ex.matches) measure(item);
@@ -376,7 +441,6 @@ function orderResults() {
     ex.sorted = true;
   }
   ex.results = ex.matches.slice(0, MAX_RESULTS);
-  ex.results.forEach((item, i) => { item.no = i + 1; });
 }
 
 // 現在地からの直線距離と、場所の中で現在地にいちばん近い点(案内の矢印の先)を求める。
@@ -436,7 +500,7 @@ function loadThumb(img) {
   getPhotoThumbUrl(img.dataset.id).then((url) => { if (url) img.src = url; });
 }
 
-// 一覧を作り直す(番号・名前・方角と距離・種類・縮小画像・案内している場所の印)。
+// 一覧を作り直す(名前・方角と距離・種類・縮小画像・案内している場所の印)。
 // 結果の下に、選んだ場所の履歴を同じスクロールの中に出す(→ renderHistory)
 function renderList() {
   const { list } = el;
@@ -465,6 +529,10 @@ function renderHistory() {
   if (ex.thumbObserver) {
     for (const img of historyList.querySelectorAll('img.explore-thumb')) ex.thumbObserver.unobserve(img);
   }
+  // 写真の履歴は、出すたびに写真があるかを調べ直す(消えた・KMZ で読み込み直した写真に合わせる)
+  for (const item of ex.history) {
+    if (item.kind === 'photo') resolvePhoto(item);
+  }
   const canExpand = ex.history.length > HISTORY_SHOWN;
   if (!canExpand) ex.historyAll = false;
   const shown = ex.historyAll ? ex.history : ex.history.slice(0, HISTORY_SHOWN);
@@ -476,7 +544,10 @@ function renderHistory() {
   el.historyMoreLabel.textContent = t(ex.historyAll ? 'explore.historyLess' : 'explore.historyMore');
 }
 
-// 1 件の行。左に番号(履歴は時計の印)、中に名前(1 行目)と方角・距離・種類(2 行目)、写真なら右に縮小画像
+// 1 件の行。名前(1 行目)と方角・距離・種類(2 行目)、写真なら右に縮小画像(結果と履歴で同じ形)。
+// 2026.122 までは左に番号(履歴は時計の印)を付けていたが、番号の役目(地図上の番号の印との対応)が
+// 無くなり、並べ直し・欠番で変わるため外した。
+// 消えた写真の履歴は、種類を「写真(削除済み)」にし、縮小画像は出さない
 function buildRow(item) {
   const li = document.createElement('li');
   const row = document.createElement('button');
@@ -487,10 +558,6 @@ function buildRow(item) {
     row.classList.add('is-target');
     row.setAttribute('aria-current', 'true');
   }
-  const no = document.createElement('span');
-  no.className = 'explore-no';
-  if (item.no) no.textContent = circledNumber(item.no);
-  else no.innerHTML = HISTORY_ICON;
   const main = document.createElement('span');
   main.className = 'explore-main';
   const name = document.createElement('span');
@@ -502,10 +569,10 @@ function buildRow(item) {
   dist.className = 'explore-dist';
   const kind = document.createElement('span');
   kind.className = 'explore-kind';
-  kind.textContent = t(KIND_KEYS[item.kind]);
+  kind.textContent = t(item.deleted ? 'explore.kindPhotoDeleted' : KIND_KEYS[item.kind]);
   sub.append(dist, kind);
   main.append(name, sub);
-  row.append(no, main);
+  row.append(main);
   if (item.photoId) {
     const img = document.createElement('img');
     img.className = 'explore-thumb';
@@ -550,7 +617,7 @@ function renderNote() {
 }
 
 // 枠を狭める・広げる(見出しのボタン)。広げた状態(開いたときの既定)は入力欄・結果・履歴、
-// 狭めた状態は見出しと、選んだ場所(番号と名前・方角と距離。選んでいなければ見出しだけ)。
+// 狭めた状態は見出しと、選んだ場所(名前・方角と距離。選んでいなければ見出しだけ)。
 // 結果・履歴を選ぶと狭める。矢印は、どちらの状態でも出し続ける
 function setCollapsed(collapsed) {
   ex.collapsed = collapsed;
@@ -568,47 +635,34 @@ function setCollapsed(collapsed) {
   renderCurrent();
 }
 
-// 狭めた状態に出す、選んだ場所の番号と名前(方角と距離は renderGuide が入れる)
+// 狭めた状態に出す、選んだ場所の名前(方角と距離は renderGuide が入れる)
 function renderCurrent() {
   const target = ex.target;
   el.current.hidden = !(ex.collapsed && target);
   if (!target) return;
-  const label = itemLabel(target);
+  const { label } = target;
   el.currentName.textContent = label;
   el.current.setAttribute('aria-label', t('explore.barAria', { label }));
 }
 
-// 選んだ場所・知らせに出す「③ 名前」の形(履歴から選んだときは番号を付けない)
-function itemLabel(item) {
-  return item.no ? `${circledNumber(item.no)} ${item.label}`.trim() : item.label;
+// ===== 写真が消えた・増えたとき =====
+// 消えたとき: 結果からは外す。履歴には残し、消す前の名前を
+// 書き写して「写真(削除済み)」として出す(→ 写真の履歴)。案内している場所は、写真が消えても
+// 位置が分かっているので、そのまま案内を続ける(選んだ場所は履歴にも残っている)。
+// removed は消えた写真の写し({ id, name, timeMs, lat, lng }。photos.js の addPhotosRemovedListener)
+function onPhotosRemoved(ids, removed = []) {
+  keepRemovedPhotoNames(removed);
+  if (!ex) return;
+  const gone = new Set(ids);
+  ex.matches = ex.matches.filter((m) => !gone.has(m.photoId));
+  ex.results = ex.results.filter((r) => !gone.has(r.photoId));
+  if (!ex.collapsed) renderList();
 }
 
-// ===== 写真が消えたとき =====
-// 結果と履歴から外す(履歴は端末の保存からも消す)。ほかの結果の番号は変えない(欠番になる)。
+// 増えたとき(撮影・KMZ の読み込み): 履歴を出し直す(KMZ で読み込み直した写真は、削除済みでなくなる)。
 // 増えた写真は、探し直すまで結果に足さない
-function onPhotosRemoved(ids) {
-  const gone = new Set(ids.map((id) => `photo:${id}`));
-  const records = readHistory();
-  const kept = records.filter((r) => !gone.has(r.key));
-  if (kept.length !== records.length) writeHistory(kept);
-  if (!ex) return;
-  const count = ex.matches.length + ex.history.length;
-  ex.matches = ex.matches.filter((m) => !gone.has(m.place));
-  ex.history = ex.history.filter((h) => !gone.has(h.place));
-  // 案内している場所は、探し直した後の結果に無いこともあるので別に調べる
-  const targetGone = !!ex.target && gone.has(ex.target.place);
-  if (ex.matches.length + ex.history.length === count && !targetGone) return;
-  ex.results = ex.results.filter((r) => !gone.has(r.place));
-  if (targetGone) {
-    // 案内している写真が消えた: 案内をやめて一覧を広げる
-    ex.target = null;
-    ex.arrived = false;
-    removeArrow();
-    setCollapsed(false);
-  } else if (!ex.collapsed) {
-    renderList();
-  }
-  renderGuide();
+function onPhotosAdded() {
+  if (ex && !ex.collapsed) renderHistory();
 }
 
 // ===== 案内 =====
@@ -655,7 +709,7 @@ function renderGuide() {
 
   if (!ex.arrived && target.meters <= ARRIVE_METERS) {
     ex.arrived = true;
-    showToast(t('explore.arrived', { label: itemLabel(target) }));
+    showToast(t('explore.arrived', { label: target.label }));
   }
 }
 
@@ -739,7 +793,6 @@ function refreshForLocation() {
     orderResults();
     for (const item of ex.history) measure(item);
     renderList();
-    renderCurrent();   // 選んだ場所の番号を合わせる
   } else {
     for (const item of [...ex.results, ...ex.history]) {
       measure(item);

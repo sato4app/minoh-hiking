@@ -1192,22 +1192,15 @@ body.view-state-map .leaflet-control-container {
   }
 }
 
-/* 履歴の行の時計の印(番号の位置に出す) */
-.explore-no svg {
-  display: block;
-  margin: 0 auto;
-  color: #6b7280;
-}
-
-/* 1 件に 1 行。左に番号、中に名前(1 行目)と方角・距離・種類(2 行目)、写真なら右に縮小画像。
-   長い名前は 1 行に収めて「…」で切る */
+/* 1 件に 1 行。名前(1 行目)と方角・距離・種類(2 行目)、写真なら右に縮小画像(結果と履歴で同じ形。番号は付けない)。
+   長い名前は 1 行に収めて「…」で切る。左の余白は、一覧の上の 1 行・履歴の見出しの文字とそろえる(0.75rem) */
 .explore-row {
   display: flex;
   align-items: center;
   gap: 0.4rem;
   width: 100%;
   min-height: 48px;
-  padding: 0.25rem 0.5rem 0.25rem 0.6rem;
+  padding: 0.25rem 0.5rem 0.25rem 0.75rem;
   border: 0;
   border-bottom: 1px solid #f3f4f6;
   background: transparent;
@@ -1228,14 +1221,6 @@ body.view-state-map .leaflet-control-container {
 .explore-row.is-target {
   background: var(--explore-target-row-bg);
   box-shadow: inset 4px 0 0 var(--explore-target-row-accent);
-}
-
-.explore-no {
-  flex: none;
-  min-width: 1.6em;
-  font-weight: 700;
-  color: #2c7a3d;
-  font-variant-numeric: tabular-nums;
 }
 
 .explore-main {
@@ -1287,7 +1272,7 @@ body.view-state-map .leaflet-control-container {
   color: #6b7280;
 }
 
-/* 枠を狭めた状態の中身: 選んだ場所の番号と名前(1 行目)と、方角と距離(2 行目)。押すと枠を広げる */
+/* 枠を狭めた状態の中身: 選んだ場所の名前(1 行目)と、方角と距離(2 行目)。押すと枠を広げる */
 .explore-current {
   display: flex;
   flex-direction: column;

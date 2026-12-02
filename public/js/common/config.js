@@ -29,8 +29,9 @@ export const GUIDE_SEEN_KEY = 'minoh-hiking.guide-seen';
 // マップのメニュー(表示設定パネル)のトグルの状態。{ <トグルの id>: true/false, _rev: 保存値の段階 } の JSON。
 // 保存が無い・読めないトグルは HTML の初期値で始める(_rev は初期値の変更の反映に使う。map/layer-panel.js)。
 export const MAP_TOGGLES_KEY = 'minoh-hiking.map-toggles';
-// 場所を検索で選んだ場所の履歴(新しい順・20 件まで。place-search.js)。各要素は
-// { key, kind, id, name, englishName, latlngs: [[lat, lng], ...], photoId } の JSON(選んだときの写し)
+// 場所を検索で選んだ場所の履歴(新しい順・20 件まで。place-search.js。写真が消えても残す)。各要素は
+// { key, kind, id, name, englishName, latlngs: [[lat, lng], ...], photoId, timeMs } の JSON(選んだときの写し。
+// timeMs は写真の撮影日時(不明なら null。2026-12-02 より前に保存した履歴には無い))
 export const EXPLORE_HISTORY_KEY = 'minoh-hiking.explore-history';
 
 // ===== sessionStorage キー =====
