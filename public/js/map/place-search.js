@@ -10,7 +10,8 @@
 // 現在地は geolocation.js の監視を受け取る(ここでは監視しない。addLocationListener)。地図に現在地マーカーが
 // 出ていれば、その位置を使う。現在地が分からないときは 1 回だけ取り直しを頼み(requestLocationFix)、
 // EXPLORE_LOCATE_TIMEOUT_SEC 秒で届かなければ待つのをやめて、取得できなかったと出す。
-// 端末に保存するのは、選んだ場所の履歴(新しい順に 5 件まで。結果の下に出す)だけ。入力した文字・案内の相手は
+// 端末に保存するのは、選んだ場所の履歴(新しい順に 20 件まで。結果の下に、ふだんは 5 件、
+// 「もっと表示」で全部出す)だけ。入力した文字・案内の相手は
 // 覚えない。地図データ・写真は変えない。
 // id・class・i18n のキー・export する関数の名前は、2026.99 からの呼び名 explore を使う
 // (2026.99 は写真の一覧として photo/photo-explore.js に置いた。2026.100 で検索に改め、ここへ移した)。
@@ -38,7 +39,10 @@ const ARRIVE_METERS = 30;
 // 一覧に出す結果の上限(近い順。番号は ①〜⑳)。それより多いときは、一覧の最後に残りの件数を出す
 const MAX_RESULTS = 20;
 // 選んだ場所の履歴(結果の下に出す)の上限。端末に保存する(EXPLORE_HISTORY_KEY)
-const HISTORY_MAX = 5;
+const HISTORY_MAX = 20;
+// 履歴のうち、ふだん出す件数(新しい順の先頭から)。それより多いときは、履歴の下の
+// 「もっと表示」(V)で全部出し、「少なく表示」(^)でこの件数に戻す
+const HISTORY_SHOWN = 5;
 // 履歴の行の、番号の代わりに出す時計の印(固定の SVG)
 const HISTORY_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">' +
   '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/>' +
@@ -86,6 +90,9 @@ const el = {
   list: document.getElementById('exploreList'),
   history: document.getElementById('exploreHistory'),
   historyList: document.getElementById('exploreHistoryList'),
+  // 履歴の下の「もっと表示」・「少なく表示」(履歴が HISTORY_SHOWN 件より多いときだけ出す)
+  historyMore: document.getElementById('btnExploreHistoryMore'),
+  historyMoreLabel: document.getElementById('exploreHistoryMoreLabel'),
   // 枠を狭めた状態の中身: 選んだ場所(番号と名前・方角と距離)。押すと枠を広げる
   current: document.getElementById('exploreCurrent'),
   currentName: document.getElementById('exploreCurrentName'),
@@ -120,6 +127,12 @@ export function bindExploreEvents({ showMapView }) {
   on(el.scroll, 'click', (ev) => {
     const row = ev.target.closest('.explore-row');
     if (row) selectResult(row.dataset.key);
+  });
+  // 履歴の「もっと表示」(全部出す)・「少なく表示」(HISTORY_SHOWN 件に戻す)
+  on(el.historyMore, 'click', () => {
+    if (!ex) return;
+    ex.historyAll = !ex.historyAll;
+    renderHistory();
   });
   // 入力: 打ち終えたら探す。日本語の変換中(確定前)は探さず、確定してから探す
   on(el.input, 'input', (e) => {
@@ -174,6 +187,7 @@ export function openExplore() {
     results: [],            // 一覧に出す分(matches の先頭 MAX_RESULTS 件)
     sorted: false,          // matches を現在地から近い順に並べたか
     history: [],            // 選んだ場所の履歴(新しい順。結果の下に出す。→ loadHistoryItems)
+    historyAll: false,      // 履歴を全部出しているか(「もっと表示」。開いたときは HISTORY_SHOWN 件)
     target: null,           // 案内している場所(results または history の要素)
     arrived: false,         // 案内している場所について「近くに着きました」を知らせたか
     collapsed: false,       // 枠を狭めているか(開いたときは広げた状態)
@@ -423,9 +437,9 @@ function loadThumb(img) {
 }
 
 // 一覧を作り直す(番号・名前・方角と距離・種類・縮小画像・案内している場所の印)。
-// 結果の下に、選んだ場所の履歴(新しい順。HISTORY_MAX 件まで)を同じスクロールの中に出す
+// 結果の下に、選んだ場所の履歴を同じスクロールの中に出す(→ renderHistory)
 function renderList() {
-  const { list, historyList } = el;
+  const { list } = el;
   ex.thumbObserver?.disconnect();
   list.textContent = '';
   for (const item of ex.results) list.appendChild(buildRow(item));
@@ -437,10 +451,29 @@ function renderList() {
     list.appendChild(li);
   }
   list.hidden = list.childElementCount === 0;
-  historyList.textContent = '';
-  for (const item of ex.history) historyList.appendChild(buildRow(item));
-  el.history.hidden = ex.history.length === 0;
+  renderHistory();
   renderNote();
+}
+
+// 選んだ場所の履歴(新しい順。HISTORY_MAX 件まで)を作り直す。ふだんは先頭の HISTORY_SHOWN 件だけ出し、
+// それより多いときは下に「もっと表示」(V)を出す。押すと全部出して「少なく表示」(^)に変わる。
+// 「もっと表示」・「少なく表示」を押したときは、結果はそのままで履歴だけを作り直す
+// (ボタンは作り直さないので、フォーカスはボタンに残る)
+function renderHistory() {
+  const { historyList, historyMore } = el;
+  // 作り直す前の行の縮小画像は、読み込みの見張りから外す
+  if (ex.thumbObserver) {
+    for (const img of historyList.querySelectorAll('img.explore-thumb')) ex.thumbObserver.unobserve(img);
+  }
+  const canExpand = ex.history.length > HISTORY_SHOWN;
+  if (!canExpand) ex.historyAll = false;
+  const shown = ex.historyAll ? ex.history : ex.history.slice(0, HISTORY_SHOWN);
+  historyList.textContent = '';
+  for (const item of shown) historyList.appendChild(buildRow(item));
+  el.history.hidden = ex.history.length === 0;
+  historyMore.hidden = !canExpand;
+  historyMore.setAttribute('aria-expanded', String(ex.historyAll));
+  el.historyMoreLabel.textContent = t(ex.historyAll ? 'explore.historyLess' : 'explore.historyMore');
 }
 
 // 1 件の行。左に番号(履歴は時計の印)、中に名前(1 行目)と方角・距離・種類(2 行目)、写真なら右に縮小画像

@@ -350,8 +350,11 @@ const DICT = {
   'explore.inputAria': { ja: '検索する名称', en: 'Name to search for' },
   'explore.placeholder': { ja: '名称・ID で検索', en: 'Search by name or ID' },
   'explore.ariaList': { ja: '検索結果', en: 'Search results' },
-  // 結果の下に出す、選んだ場所の履歴(5 件まで)の見出し
-  'explore.historyTitle': { ja: '最近選んだ場所', en: 'Recent Places' },
+  // 結果の下に出す、選んだ場所の履歴(20 件まで)の見出し
+  'explore.historyTitle': { ja: '過去に選んだ場所', en: 'Previously Selected' },
+  // 履歴が 5 件より多いときに、履歴の下に出すボタン(5 件 ⇔ 全部)
+  'explore.historyMore': { ja: 'もっと表示', en: 'Show more' },
+  'explore.historyLess': { ja: '少なく表示', en: 'Show less' },
   // 入力欄の下の 1 行。入力前は探せるものの説明、当たらなければその旨、当たれば並びの説明
   'explore.hint': {
     ja: '緊急ポイント(ID・名称)・ルート・スポット・写真の名前の一部で探します。',

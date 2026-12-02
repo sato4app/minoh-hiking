@@ -1153,6 +1153,45 @@ body.view-state-map .leaflet-control-container {
   border-bottom: 1px solid #e5e7eb;
 }
 
+/* 履歴の下の「もっと表示」(V)・「少なく表示」(^)。履歴が 5 件より多いときだけ出す。
+   印は下向き(V)で描き、全部出しているとき(aria-expanded="true")は回して上向き(^)にする */
+.explore-history-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  width: 100%;
+  min-height: 40px;
+  padding: 0.25rem 0.75rem;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #2c7a3d;
+  cursor: pointer;
+}
+
+.explore-history-more[hidden] {
+  display: none;
+}
+
+.explore-history-more svg {
+  flex: none;
+  display: block;
+  transition: transform 0.15s;
+}
+
+.explore-history-more[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+@media (hover: hover) {
+  .explore-history-more:hover {
+    background: #f3f4f6;
+  }
+}
+
 /* 履歴の行の時計の印(番号の位置に出す) */
 .explore-no svg {
   display: block;
