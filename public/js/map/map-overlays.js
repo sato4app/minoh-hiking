@@ -7,7 +7,7 @@
 import * as L from 'leaflet';
 import { getMap, TAP_TOLERANCE } from './map.js';
 import { buildMarkerIcon } from './marker-icons.js';
-import { t, pickLang } from '../common/i18n.js';
+import { t, getLang } from '../common/i18n.js';
 import { escapeHtml, formatLocalDate } from '../common/utils.js';
 
 // 地図データ(mapdata): 緊急ポイント・ルート・スポットを1本の FeatureCollection で受け取り、
@@ -136,10 +136,34 @@ export function getSearchablePlaces() {
   return places;
 }
 
-// 地図データの名称を表示言語で返す。英語表示では英語名(englishName)、無ければ日本語の名称(name)。
-// どちらも無ければ空文字(ルートは呼び出し側で区間表記にする)
-function featureName(p) {
-  return pickLang({ ja: p.name, en: p.englishName || null }) || '';
+// 地図データの名称を、表示言語の名前(primary)と、もう一方の言語の名前(secondary)に分けて返す。
+// 日本語表示では名称(name)が primary・英語名(englishName)が secondary、英語表示ではその逆。
+// 表示言語の名前が無ければ、もう一方の名前を primary にする(secondary は無し)。
+// secondary は、無い・空・primary と同じ文字のときは空文字。どちらも無ければ両方とも空文字
+function featureNames(p) {
+  const names = { ja: String(p.name ?? '').trim(), en: String(p.englishName ?? '').trim() };
+  const lang = getLang();
+  const other = lang === 'en' ? 'ja' : 'en';
+  const primary = names[lang] || names[other];
+  const secondary = names[lang] && names[other] !== primary ? names[other] : '';
+  return { primary, secondary };
+}
+
+// 地図データ(緊急ポイント・ルート・スポット)のポップアップの中身。
+// title(緊急ポイントの ID・ルートの区間表記)があれば1行目に太字で出し、その下に表示言語の名前を出す。
+// title が無ければ(スポット)表示言語の名前を1行目に太字で出す。
+// もう一方の言語の名前があれば、その下の行に小さく出す(.popup-name-alt)
+function featurePopupHtml(p, title = '') {
+  const { primary, secondary } = featureNames(p);
+  const lines = [];
+  if (title) {
+    lines.push(`<strong>${escapeHtml(title)}</strong>`);
+    if (primary) lines.push(escapeHtml(primary));
+  } else if (primary) {
+    lines.push(`<strong>${escapeHtml(primary)}</strong>`);
+  }
+  if (secondary) lines.push(`<span class="popup-name-alt">${escapeHtml(secondary)}</span>`);
+  return lines.join('<br>');
 }
 
 function createPointMarker(latlng, style, className = 'custom-marker') {
@@ -152,11 +176,10 @@ function buildEmergencyLayer() {
     // 同じデータに含まれる route・spot は別レイヤーが描画するため除外する
     filter: (feature) => feature.properties?.type === 'ポイントGPS',
     pointToLayer: (feature, latlng) => createPointMarker(latlng, styles.emergency),
+    // ポップアップ: 1行目に ID(太字)、2行目に表示言語の名前、3行目にもう一方の言語の名前(あれば)
     onEachFeature: (feature, layer) => {
       const p = feature.properties || {};
-      const id = p.id ?? '';
-      const name = featureName(p);
-      layer.bindPopup(`<strong>${escapeHtml(id)}</strong><br>${escapeHtml(name)}`);
+      layer.bindPopup(featurePopupHtml(p, String(p.id ?? '')));
     }
   });
 }
@@ -248,18 +271,20 @@ function buildHikingLayer() {
     }),
     pointToLayer: (feature, latlng) => createPointMarker(latlng, styles.spot),
     // ポップアップは「スポット」と「ルート(端点まで伸ばした線全体)」に付ける。
-    // 配信データのスポットは名称(と英語名)・座標だけを持つ(id は編集用のため公開されない)。
-    // ルートの名称は任意のため、表示できる名称が無ければ id から区間表記を組み立てて表示する。
+    // 配信データのスポットは名称(と英語名)・座標だけを持つ(id は編集用のため公開されない)ため、
+    // 1行目に表示言語の名前(太字)、その下にもう一方の言語の名前(あれば)を出す。
+    // ルートは緊急ポイントの ID と同じ形で、1行目に id から組み立てた区間表記(太字)を必ず出し、
+    // その下に表示言語の名前、もう一方の言語の名前を出す(名称は任意のため、無ければ区間表記だけ)。
     // 端点の緊急ポイントと重なる所は、マーカーが上の層にあって勝つ。
     onEachFeature: (feature, layer) => {
       const p = feature.properties || {};
       if (p.type === 'spot') {
-        layer.bindPopup(`<strong>${escapeHtml(featureName(p))}</strong>`);
+        layer.bindPopup(featurePopupHtml(p));
         return;
       }
       if (p.type === 'route') {
         // bindPopup は使わない。押した位置の近くにポイントがあればそちらを開くため(→ openRouteOrNearbyPoint)
-        const html = `<strong>${escapeHtml(featureName(p) || routeSectionLabel(p.id))}</strong>`;
+        const html = featurePopupHtml(p, routeSectionLabel(p.id));
         layer.on('click', (e) => openRouteOrNearbyPoint(e, html));
       }
     }

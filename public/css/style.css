@@ -436,6 +436,12 @@ textarea {
   filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.55));
 }
 
+/* 地図データのポップアップの、表示言語でない方の名前(表示言語の名前の下の行。map-overlays.js の featurePopupHtml) */
+.popup-name-alt {
+  font-size: 0.85em;
+  color: #4b5563;
+}
+
 /* ===== 初期画面 ===== */
 .view-home {
   position: relative;
