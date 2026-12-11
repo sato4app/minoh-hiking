@@ -12,6 +12,10 @@ import { pickLang } from '../common/i18n.js';
 
 const VERSION_HISTORY = [
   {
+    date: '2026-12-14',
+    text: { ja: '機能追加: 場所を検索', en: 'New feature: Place Search' }
+  },
+  {
     date: '2026-11-20',
     text: { ja: '機能追加: 写真を撮影', en: 'New feature: Take Photos' }
   },
